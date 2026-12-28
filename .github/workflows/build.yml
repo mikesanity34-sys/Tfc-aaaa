@@ -1,0 +1,51 @@
+name: Build TFC APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  android:
+    name: TFC Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract uploaded zips and fetch submodules
+        run: |
+          mkdir -p src; n=0
+          while z=$(find . -iname '*.zip' -not -path './src/*' -print -quit); [ -n "$z" ]; do
+            n=$((n+1)); unzip -qo "$z" -d "src/$n"; mv "$z" "$z.done"
+          done
+          f=$(find . -name CMakeLists.txt -exec grep -l 'project(tf15-client)' {} + | head -n1)
+          if [ -z "$f" ]; then
+            echo "::error::tf15-client source not found. Upload tfc-port-kit.zip (or tf15-client-master.zip) to the repo."
+            find . -maxdepth 3 -not -path './.git*'
+            exit 1
+          fi
+          cd "$(dirname "$f")"
+          get() {
+            rm -rf "3rdparty/$1"
+            git init -q "3rdparty/$1"
+            git -C "3rdparty/$1" fetch -q --depth 1 "$2" "$3"
+            git -C "3rdparty/$1" checkout -q FETCH_HEAD
+            git -C "3rdparty/$1" submodule update -q --init --recursive
+          }
+          get particleman https://github.com/Velaron/particleman 0cbdd1ae1aa78d51fc8733308ac6de7abbf5544d
+          get freevgui https://github.com/FWGS/freevgui 410c35cd7ed4271ebc0b49ddb5351a248447c319
+          echo "SRC=$PWD" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          java-version: 17
+          distribution: temurin
+      - uses: android-actions/setup-android@v3
+      - name: Build APK
+        run: |
+          cd "$SRC/android"
+          bash gradlew assembleGitDebug
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp app/build/outputs/apk/git/debug/*.apk "$GITHUB_WORKSPACE/out/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TFC-Android
+          path: out/*.apk
+          if-no-files-found: error
